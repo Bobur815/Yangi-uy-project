@@ -8,30 +8,33 @@ import {
   Patch,
   Query,
   Req,
+  UnauthorizedException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiConsumes, ApiQuery, ApiTags, ApiBody } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConsumes, ApiQuery, ApiTags, ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { Role } from '@prisma/client';
 
 import { UsersService } from './users.service';
 import { UsersQueryDto } from './dto/user-query.dto';
-import UpdateMeDto from './dto/update-me.dto';
 import AdminUpdateUserDto from './dto/admin-update-user.dto';
 
 import { Roles } from 'src/core/decorators/role.decorator';
 import { toPublicUrl, uploadAvatar } from 'src/common/upload/upload.util';
+import { UpdateMeDto } from './dto/update-me.dto';
 
 @ApiTags('Users')
 @ApiBearerAuth()
-@Controller('users')
 @UseGuards(AuthGuard('jwt'))
+@Controller('users')
+@UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(private readonly users: UsersService) { }
 
-  /** ========== GET LISTS (with filters) ========== */
 
   @Get()
   @ApiQuery({ name: 'search', required: false })
@@ -45,6 +48,31 @@ export class UsersController {
     return this.users.findUsers({ ...q });
   }
 
+  @Get('me')
+  @ApiOkResponse({
+    schema: {
+      type: 'object',
+      properties: {
+        data: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            email: { type: 'string' },
+            fullName: { type: 'string' },
+            role: { type: 'string', enum: ['USER', 'SELLER', 'AGENT', 'ADMIN'] },
+            avatarUrl: { type: 'string', nullable: true },
+          },
+        },
+      },
+    },
+  })
+  async me(@Req() req: any) {
+    const userId = req.user?.sub || req.user?.id;
+    const user = await this.users.findPublicById(userId);
+    const { data } = user;
+    return { data };
+  }
+
   @Get('sellers')
   async getSellers(@Query() q: UsersQueryDto) {
     return this.users.findUsers({ ...q, role: 'SELLER' });
@@ -55,7 +83,6 @@ export class UsersController {
     return this.users.findUsers({ ...q, role: 'AGENT' });
   }
 
-  /** ========== UPDATE (self) ========== */
 
   @Patch('me')
   @ApiConsumes('multipart/form-data')
@@ -65,18 +92,29 @@ export class UsersController {
       type: 'object',
       properties: {
         fullName: { type: 'string', example: 'John Doe' },
-        email: { type: 'string', example: 'john@example.com' },
+        // email removed (not editable now)
         avatar: { type: 'string', format: 'binary' },
       },
     },
   })
-  @UseInterceptors(uploadAvatar()) 
+  @UseInterceptors(uploadAvatar()) // expects field name "avatar"
   async updateMe(
     @Req() req: any,
     @Body() body: UpdateMeDto,
     @UploadedFile() avatar?: Express.Multer.File,
   ) {
-    const userId = req.user.id;
+    const userId = req.user?.sub || req.user?.id;
+    
+    if (!userId) {
+      throw new UnauthorizedException('Unauthorized');
+    }
+    
+    
+    const nothingToUpdate = !body?.fullName && !avatar;
+    if (nothingToUpdate) {
+      throw new BadRequestException('Nothing to update');
+    }
+
     const avatarUrl = avatar ? toPublicUrl(avatar, 'avatars') : undefined;
     return this.users.updateMe(userId, body, avatarUrl);
   }
@@ -95,10 +133,12 @@ export class UsersController {
   async updateMyAvatar(@Req() req: any, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Avatar is required');
     const avatarUrl = toPublicUrl(file, 'avatars');
-    return this.users.updateMe(req.user.id, {}, avatarUrl);
+    const updatedProfile = await this.users.updateMe(req.user.id, {}, avatarUrl);
+    console.log(updatedProfile);
+    
+    return updatedProfile
   }
 
-  /** ========== UPDATE (admin) ========== */
 
   @Patch(':id')
   @Roles(Role.ADMIN)
@@ -109,7 +149,6 @@ export class UsersController {
       type: 'object',
       properties: {
         fullName: { type: 'string', example: 'Agent Alice' },
-        email: { type: 'string', example: 'agent.alice@yoursite.uz' },
         role: { type: 'string', enum: ['USER', 'SELLER', 'AGENT', 'ADMIN'] },
         isDisabled: { type: 'boolean', example: false },
         avatar: { type: 'string', format: 'binary' },
@@ -126,14 +165,12 @@ export class UsersController {
     return this.users.adminUpdateUser(id, body, avatarUrl);
   }
 
-  /** ========== DELETE PROFILE (self -> soft/sanitize) ========== */
 
   @Delete('me')
   async deleteMyProfile(@Req() req: any) {
     return this.users.deactivateMyProfile(req.user.id);
   }
 
-  /** ========== DELETE (admin -> hard) ========== */
 
   @Delete(':id')
   @Roles(Role.ADMIN)

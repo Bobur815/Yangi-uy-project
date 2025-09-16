@@ -1,59 +1,87 @@
-import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBody, ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register-dto';
 import { LoginDto } from './dto/login-dto';
 import { AuthGuard } from '@nestjs/passport';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { CheckPhoneDto } from './dto/check-phone.dto';
+import { RefreshTokenDto } from './dto/refreshToken.dto';
 
 @ApiTags('Auth')
 @Controller('auth')
+@UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
 export class AuthController {
     constructor(private readonly authService: AuthService) { }
 
+    // auth.controller.ts
     @Post('register')
-    @ApiOperation({ summary: 'Register a new user with email, password, fullName and OTP code' })
-    @ApiBody({ type: RegisterDto })
+    @ApiOperation({ summary: 'Register a new user with phone, password, fullName (OTP already verified)' })
     @ApiCreatedResponse({
         description: 'User registered and tokens issued',
-        type: Object,
-        example: { accessToken: '...', refreshToken: '...' },
+        schema: {
+            example: {
+                accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                user: {
+                    id: 'uuid',
+                    fullName: 'Alice',
+                    phone: '+998901234567',
+                    role: 'USER',
+                    avatarUrl: null,
+                },
+            },
+        },
     })
-    async register(@Body() payload: RegisterDto) {
-        return this.authService.register(payload);
+    async register(@Body() payload: RegisterDto, @Res({ passthrough: true }) res: Response) {
+        const result = await this.authService.register(payload);
+
+        this.authService.setRefreshCookie(res, result.refreshToken);
+
+        return { accessToken: result.accessToken, user: result.user };
     }
+
 
     @Post('login')
-    @ApiOperation({ summary: 'Login user with email and password' })
+    @HttpCode(200)
+    @ApiOperation({ summary: 'Login user with phone and password' })
     @ApiBody({ type: LoginDto })
-    @ApiOkResponse({
-        description: 'User logged in and tokens issued',
-        type: Object,
-        example: { accessToken: '...', refreshToken: '...' },
-    })
-    async login(@Body() payload: LoginDto) {
-        return this.authService.login(payload);
+    @ApiOkResponse({ description: 'Tokens issued', schema: { example: { accessToken: '...', refreshToken: '...' } } })
+    async login(@Body() payload: LoginDto, @Res({ passthrough: true }) res: Response) {
+        const result = await this.authService.login(payload); // returns { accessToken, refreshToken, user }
+        this.authService.setRefreshCookie(res, result.refreshToken); // <-- set cookie now
+        return { accessToken: result.accessToken, user: result.user };
     }
 
-    /** ---------------- Google OAuth ---------------- */
+    @Post('check-phone')
+    async checkPhone(@Body() payload: CheckPhoneDto) {
+        console.log(payload.phone);
 
-    // Step 1: redirect the user to Google
-    @Get('google')
-    @UseGuards(AuthGuard('google'))
-    async googleAuth() {
-        // Passport handles the redirect
+        return this.authService.checkPhone(payload.phone)
     }
 
-    // Step 2: Google OAuth callback
-    @Get('google/callback')
-    @UseGuards(AuthGuard('google'))
-    async googleCallback(@Req() req: any, @Res() res: Response) {
-        const { accessToken, refreshToken } = await this.authService.googleLoginOrLink(req.user);
+    @Post('refresh')
+    @HttpCode(200)
+    async refresh(@Body() dto: RefreshTokenDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+        const incoming = dto.refreshToken || req.cookies?.refresh_token;
+        const result = await this.authService.refreshTokens(incoming);
 
-        this.authService.setAuthCookies(res, { accessToken, refreshToken });
-        const redirectTo = process.env.FRONTEND_URL ?? 'http://localhost:5173';
-        return res.redirect(redirectTo);
+        this.authService.setRefreshCookie(res, result.refreshToken);
 
-        
+        return { accessToken: result.accessToken };
+    }
+
+    @Post('refresh-token')
+    @HttpCode(200)
+    async refreshToken(@Body() dto: RefreshTokenDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+        return this.refresh(dto, req, res);
+    }
+
+    @Post('logout')
+    @HttpCode(200)
+    async logout(@Body() dto: RefreshTokenDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+        const incoming = dto.refreshToken || req.cookies?.refresh_token;
+        await this.authService.logout(incoming);
+        res.clearCookie('refresh_token', { path: '/' });
+        return { ok: true };
     }
 }

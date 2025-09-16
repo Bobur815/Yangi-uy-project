@@ -1,7 +1,7 @@
 
 export const JwtAccessOptions = {
   secret: process.env.JWT_ACCESS_TOKEN_SECRET,
-  signOptions: { expiresIn: process.env.JWT_ACCESS_TOKEN_EXPIRES_IN || '1h' },
+  signOptions: { expiresIn: process.env.JWT_ACCESS_TOKEN_EXPIRES_IN},
 };
 
 export const JwtRefreshOptions = {

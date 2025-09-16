@@ -1,35 +1,26 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
+import { UsersQuery } from 'src/common/types/users.query';
 import { PrismaService } from 'src/core/database/prisma.service';
 
-type UsersQuery = {
-  search?: string;
-  createdFrom?: string;
-  createdTo?: string;
-  offset?: number;
-  limit?: number;
-  hasAvatar?: string;   // 'true' | 'false'
-  isDisabled?: string;  // 'true' | 'false'
-  role?: Role;          // optional (used for sellers/agents lists)
-};
+
 
 type UpdateMePayload = {
   fullName?: string;
-  email?: string;
+  phone?: string;
 };
 
 type AdminUpdatePayload = {
   fullName?: string;
-  email?: string;
+  phone?: string;
   role?: Role;
   isDisabled?: boolean;
 };
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
-  /** Utilities */
 
   private parseBool(v?: string): boolean | undefined {
     if (v === undefined) return undefined;
@@ -49,7 +40,7 @@ export class UsersService {
         AND.push({
           OR: [
             { fullName: { contains: s, mode: 'insensitive' } },
-            { email: { contains: s, mode: 'insensitive' } },
+            { phone: { contains: s, mode: 'insensitive' } },
           ],
         });
       }
@@ -80,7 +71,14 @@ export class UsersService {
     return AND.length ? { AND } : {};
   }
 
-  /** Lists with filters */
+  async findPublicById(userId: string) {
+    const me = await this.prisma.user.findFirst({
+      where: { id: userId, isDisabled: false, deletedAt: null },
+      select: { id: true, fullName: true, role: true, avatarUrl: true, phone: true },
+    });
+    if (!me) throw new NotFoundException('User not found');
+    return { data: me };
+  }
 
   async findUsers(q: UsersQuery) {
     const where = this.buildWhere(q);
@@ -93,16 +91,7 @@ export class UsersService {
         skip,
         take,
         orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          role: true,
-          avatarUrl: true,
-          isDisabled: true,
-          createdAt: true,
-          updatedAt: true,
-        },
+
       }),
       this.prisma.user.count({ where }),
     ]);
@@ -113,32 +102,31 @@ export class UsersService {
     };
   }
 
-  /** Update (self) */
 
   async updateMe(userId: string, payload: UpdateMePayload, avatarUrl?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
-
-    // (Optional) prevent email change here if you require OTP elsewhere
+    
     const data: Prisma.UserUpdateInput = {};
     if (payload.fullName !== undefined) data.fullName = payload.fullName;
-    if (payload.email !== undefined) data.email = payload.email;
+    if (payload.phone !== undefined) data.phone = payload.phone;
     if (avatarUrl !== undefined) data.avatarUrl = avatarUrl;
-
-    // No role changes here (self)
-    return this.prisma.user.update({
+    
+    const updated = await this.prisma.user.update({
       where: { id: userId },
       data,
       select: {
         id: true,
         fullName: true,
-        email: true,
+        phone: true,
         role: true,
         avatarUrl: true,
         isDisabled: true,
         updatedAt: true,
       },
     });
+    
+    return updated
   }
 
   /** Update (admin) */
@@ -149,24 +137,26 @@ export class UsersService {
 
     const data: Prisma.UserUpdateInput = {};
     if (payload.fullName !== undefined) data.fullName = payload.fullName;
-    if (payload.email !== undefined) data.email = payload.email;
+    if (payload.phone !== undefined) data.phone = payload.phone;
     if (payload.role !== undefined) data.role = payload.role;
     if (payload.isDisabled !== undefined) data.isDisabled = payload.isDisabled;
     if (avatarUrl !== undefined) data.avatarUrl = avatarUrl;
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data,
       select: {
         id: true,
         fullName: true,
-        email: true,
+        phone: true,
         role: true,
         avatarUrl: true,
         isDisabled: true,
         updatedAt: true,
       },
     });
+    
+    return updated
   }
 
   /** Delete profile (self) = sanitize + disable (soft) */
@@ -175,21 +165,17 @@ export class UsersService {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
-    // Keep basics: id, email, createdAt. Sanitize optional fields.
-    // NOTE: fullName is required in schema; anonymize instead of nulling.
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
         fullName: 'Deleted User',
         avatarUrl: null,
-        // Optional: wipe contacts (cascades on Contact because onDelete: Cascade)
-        // contact: { deleteMany: {} },
-        isDisabled: true,     // if you added this field
-        deletedAt: new Date(),// if you added this field
+        isDisabled: true,
+        deletedAt: new Date(),
       },
       select: {
         id: true,
-        email: true,
+        phone: true,
         fullName: true,
         role: true,
         avatarUrl: true,
@@ -202,14 +188,11 @@ export class UsersService {
     return { message: 'Profile deactivated', user: updated };
   }
 
-  /** Admin hard delete (irreversible) */
-
   async adminHardDelete(id: string) {
     const exists = await this.prisma.user.findUnique({ where: { id } });
     if (!exists) throw new NotFoundException('User not found');
 
-    // if you want to forbid deleting admins:
-    // if (exists.role === 'ADMIN') throw new ForbiddenException('Cannot delete admin');
+    if (exists.role === 'ADMIN') throw new ForbiddenException('Cannot delete admin');
 
     await this.prisma.user.delete({ where: { id } });
     return { message: 'User deleted' };

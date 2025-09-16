@@ -50,8 +50,8 @@ async function bootstrap() {
 
   // Swagger
   const config = new DocumentBuilder()
-    .setTitle('My LMS API')
-    .setDescription('Learning Management System API dokumentatsiyasi')
+    .setTitle('Yangi Uy API')
+    .setDescription('Yangi Uy Savdo API dokumentatsiyasi')
     .setVersion('1.0')
     .addBearerAuth() // Authorization: Bearer <token>
     .build();

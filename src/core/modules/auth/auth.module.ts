@@ -12,7 +12,7 @@ import { JwtAccessOptions, JwtRefreshOptions } from 'src/common/jwt/jwt.config';
 import { RedisModule } from 'src/common/redis/redis.module';
 import { MailerModule } from 'src/common/mailer/mailer.module';
 import { JwtStrategy } from 'src/common/utils/jwt-strategy';
-import { GoogleStrategy } from './google.strategy';
+import { TelegramOtpModule } from '../verification/telegram/telegram-otp.module';
 
 @Module({
   imports: [
@@ -22,13 +22,13 @@ import { GoogleStrategy } from './google.strategy';
     VerificationModule,
     UsersModule,
     MailerModule,
+    TelegramOtpModule,
     PassportModule.register({ defaultStrategy: 'jwt', session: false }),
     JwtModule.register(JwtAccessOptions),
   ],
   controllers: [AuthController],
   providers: [
-    JwtStrategy,
-    GoogleStrategy, 
+    JwtStrategy, 
     AuthService,
     { provide: 'JWT_REFRESH_OPTIONS', useValue: JwtRefreshOptions },
   ],

@@ -20,7 +20,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const user = await this.prisma.user.findUnique({ where: { id: payload.id } });
     if (!user) throw new UnauthorizedException();
 
-    // keep your controller/services expecting these fields
-    return { id: user.id, email: user.email, role: user.role };
+    return { id: user.id, phone: user.phone, role: user.role };
   }
 }
